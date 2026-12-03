@@ -1,0 +1,686 @@
+---
+title: "ADA Final Project"
+author: "Halima Larhdiri"
+date: "2026-11-30"
+output: html_document
+---
+
+## Statistical Analysis Preliminary Setup
+
+```{r setup, message=FALSE, warning=FALSE}
+
+# Load packages
+library(readr)
+library(dplyr)
+library(broom)
+library(survey)
+
+```
+
+
+## Read In YRBS 2025 Survey Data
+
+```{r import-data}
+# Import only variables needed for analysis
+yrbs <- read_fwf(
+  "XXH2025_YRBS_Data.dat",
+  fwf_positions(
+    start = c(
+      17,   # Q1 Age
+      18,   # Q2 Sex
+      19,   # Q3 Grade
+      57,   # Q26 Sad/Hopeless
+      114,  # Q83 Sleep
+      205,  # QN26 Derived sadness variable
+      261,  # QN83 Derived sleep variable
+      389,  # Weight
+      399,  # Stratum
+      402,  # PSU
+      415   # Race/Ethnicity
+    ),
+    end = c(
+      17,
+      18,
+      19,
+      57,
+      114,
+      205,
+      261,
+      398,
+      401,
+      407,
+      416
+    ),
+    col_names = c(
+      "age",
+      "sex",
+      "grade",
+      "Q26",
+      "Q83",
+      "QN26",
+      "QN83",
+      "weight",
+      "stratum",
+      "psu",
+      "raceeth"
+    )
+  )
+)
+
+```
+
+
+## Variable Verification
+
+```{r verify-coding}
+
+table(yrbs$QN26, useNA = "ifany")
+
+table(yrbs$QN83, useNA = "ifany")
+
+```
+
+
+## Creating Dataset for Analysis
+
+```{r create-analysis-dataset}
+
+analysis_dat <- yrbs %>%
+  mutate(
+    
+    sad_hopeless = case_when(
+      QN26 == 1 ~ 1,
+      QN26 == 2 ~ 0,
+      TRUE ~ NA_real_
+    ),
+    
+    sufficient_sleep = case_when(
+      QN83 == 1 ~ 1,
+      QN83 == 2 ~ 0,
+      TRUE ~ NA_real_
+    )
+    
+  ) %>%
+  
+  filter(
+    !is.na(sad_hopeless),
+    !is.na(sufficient_sleep)
+  )
+
+```
+
+
+## Checking Variables
+
+```{r check-raw-variables}
+
+table(yrbs$Q26, useNA = "ifany")
+
+table(yrbs$Q83, useNA = "ifany")
+
+```
+
+```{r check-analysis-vars}
+
+table(analysis_dat$sad_hopeless)
+
+table(analysis_dat$sufficient_sleep)
+
+```
+
+
+## Recoding the Exposure for Analysis
+
+```{r recode-exposure}
+
+analysis_dat <- analysis_dat %>%
+  mutate(
+    insufficient_sleep = ifelse(sufficient_sleep == 1, 0, 1)
+  )
+
+table(analysis_dat$insufficient_sleep)
+
+```
+
+
+## Obtaining Descriptive Statistics
+
+```{r descriptive-stats}
+
+summary(analysis_dat)
+
+```
+
+
+## Converting Covariates to Factors
+
+```{r factor-covariates}
+
+analysis_dat <- analysis_dat %>%
+  mutate(
+    age = factor(age),
+    sex = factor(sex),
+    grade = factor(grade),
+    raceeth = factor(raceeth)
+  )
+
+str(analysis_dat)
+
+```
+
+
+## Unweighted Crude Logistic Regression
+
+```{r crude-model}
+
+crude_model <- glm(
+  sad_hopeless ~ insufficient_sleep,
+  family = binomial(),
+  data = analysis_dat
+)
+
+summary(crude_model)
+
+```
+
+
+## Unweighted Crude Odds Ratio
+
+```{r crude-or}
+
+tidy(
+  crude_model,
+  exponentiate = TRUE,
+  conf.int = TRUE
+)
+
+```
+
+
+## Unweighted Adjusted Logistic Regression
+
+```{r adjusted-model}
+
+adjusted_model <- glm(
+  sad_hopeless ~ insufficient_sleep +
+    age +
+    sex +
+    grade +
+    raceeth,
+  family = binomial(),
+  data = analysis_dat
+)
+
+summary(adjusted_model)
+
+```
+
+
+## Unweighted Adjusted Odds Ratio
+
+```{r adjusted-or}
+
+tidy(
+  adjusted_model,
+  exponentiate = TRUE,
+  conf.int = TRUE
+)
+
+```
+
+
+## YRBS Survey Data Prep 
+
+```{r survey-prep}
+
+analysis_dat <- analysis_dat %>%
+  mutate(
+    weight = as.numeric(weight),
+    stratum = as.numeric(stratum),
+    psu = as.numeric(psu)
+  )
+
+summary(analysis_dat$weight)
+
+```
+
+
+## Defining Survey Design 
+
+```{r survey-design}
+options(survey.lonely.psu = "adjust")
+
+yrbs_design <- svydesign(
+  id = ~psu,
+  strata = ~stratum,
+  weights = ~weight,
+  data = analysis_dat,
+  nest = TRUE
+)
+
+yrbs_design
+
+```
+
+
+## Survey-Weighted Crude Logistic Regression
+
+```{r crude-weighted}
+
+crude_weighted <- svyglm(
+  sad_hopeless ~ insufficient_sleep,
+  design = yrbs_design,
+  family = quasibinomial()
+)
+
+summary(crude_weighted)
+
+```
+
+
+## Survey-Weighted Crude Odds Ratio
+
+```{r crude-weighted-or}
+
+OR <- exp(coef(crude_weighted))
+
+CI <- exp(confint(crude_weighted))
+
+cbind(OR, CI)
+
+```
+
+
+## Survey-Weighted Adjusted Logistic Regression
+
+```{r adjusted-weighted}
+
+adjusted_weighted <- svyglm(
+  sad_hopeless ~ insufficient_sleep +
+    age +
+    sex +
+    grade +
+    raceeth,
+  design = yrbs_design,
+  family = quasibinomial()
+)
+
+summary(adjusted_weighted)
+
+```
+
+
+## Survey-Weighted Adjusted Odds Ratio
+```{r weighted-or}
+
+OR <- exp(coef(adjusted_weighted))
+
+CI <- exp(confint(adjusted_weighted))
+
+cbind(OR, CI)
+
+```
+
+
+## Assumptions Checks
+
+```{r}
+
+#| label: assumption-checks
+#| message: false
+#| warning: false
+
+# install.packages("car") # if not already installed
+library(car)
+
+# 1. Sample size & cross-tabulation check (helps verify adequate counts per cell/level)
+table(
+  Insufficient_Sleep = analysis_dat$insufficient_sleep,
+  Sad_Hopeless = analysis_dat$sad_hopeless
+)
+
+# 2. Multicollinearity check (VIF) using the adjusted logistic regression model
+# (Rule of thumb: GVIF^(1/(2*Df)) values well below 2-5 indicate no severe multicollinearity)
+vif(adjusted_model)
+
+# 3. Survey design & weighted model summary check
+summary(yrbs_design)
+summary(adjusted_weighted)
+
+```
+
+
+## Creating Figure 1 
+
+```{r figure-1-sample-flow}
+ 
+#| label: fig1-sample-flow
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(patchwork)
+
+# Step counts from raw YRBS data
+n_raw <- nrow(yrbs)
+
+dat_step1 <- yrbs %>%
+  mutate(
+    sad_hopeless = case_when(
+      QN26 == 1 ~ 1,
+      QN26 == 2 ~ 0,
+      TRUE ~ NA_real_
+    ),
+    sufficient_sleep = case_when(
+      QN83 == 1 ~ 1,
+      QN83 == 2 ~ 0,
+      TRUE ~ NA_real_
+    ),
+    insufficient_sleep = ifelse(sufficient_sleep == 1, 0, 1)
+  ) %>%
+  filter(!is.na(sad_hopeless), !is.na(insufficient_sleep))
+
+n_step1 <- nrow(dat_step1)
+n_excl1 <- n_raw - n_step1
+
+analysis_dat <- dat_step1 %>%
+  filter(
+    !is.na(age),
+    !is.na(sex),
+    !is.na(grade),
+    !is.na(raceeth)
+  ) %>%
+  mutate(
+    age = factor(age),
+    sex = factor(sex),
+    grade = factor(grade),
+    raceeth = factor(raceeth),
+    weight = as.numeric(weight),
+    stratum = as.numeric(stratum),
+    psu = as.numeric(psu)
+  )
+
+n_final <- nrow(analysis_dat)
+n_excl2 <- n_step1 - n_final
+
+# Create a flowchart using ggplot2 boxes and arrows
+boxes <- tibble(
+  id = c("raw", "excl1", "step1", "excl2", "final"),
+  x = c(1, 2.35, 1, 2.35, 1),
+  y = c(5, 4.2, 3.4, 2.6, 1.8),
+  w = c(1.6, 1.7, 1.6, 1.7, 1.6),
+  h = c(0.65, 0.65, 0.65, 0.65, 0.65),
+  fill = c("#EAF2F8", "#FDEDEC", "#EAF2F8", "#FDEDEC", "#E8F8F5"),
+  label = c(
+    paste0("2025 YRBS Imported\n(n = ", format(n_raw, big.mark = ","), ")"),
+    paste0("Excluded: Missing sleep or\nsadness/hopelessness (n = ", format(n_excl1, big.mark = ","), ")"),
+    paste0("Complete Exposure & Outcome\n(n = ", format(n_step1, big.mark = ","), ")"),
+    paste0("Excluded: Missing covariates\n(age, sex, grade, race/eth; n = ", format(n_excl2, big.mark = ","), ")"),
+    paste0("Final Analytic Sample\n(n = ", format(n_final, big.mark = ","), ")")
+  )
+)
+
+arrows_main <- tibble(
+  x = c(1, 1),
+  xend = c(1, 1),
+  y = c(4.675, 3.075),
+  yend = c(3.725, 2.125)
+)
+
+arrows_excl <- tibble(
+  x = c(1.8, 1.8),
+  xend = c(1.5, 1.5),
+  y = c(4.2, 2.6),
+  yend = c(4.2, 2.6)
+)
+
+fig1 <- ggplot() +
+  geom_tile(
+    data = boxes,
+    aes(x = x, y = y, width = w, height = h, fill = fill),
+    color = "black",
+    linewidth = 0.6,
+    show.legend = FALSE
+  ) +
+  geom_text(
+    data = boxes,
+    aes(x = x, y = y, label = label),
+    size = 3.3,
+    lineheight = 1.15
+  ) +
+  geom_segment(
+    data = arrows_main,
+    aes(x = x, y = y, xend = xend, yend = yend),
+    arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+    linewidth = 0.7
+  ) +
+  geom_segment(
+    data = arrows_excl,
+    aes(x = x, y = y, xend = xend, yend = yend),
+    arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+    linetype = "dashed",
+    linewidth = 0.6
+  ) +
+  xlim(0.1, 3.3) +
+  ylim(1.3, 5.45) +
+  labs(title = "Figure 1. Analytic Sample Selection Flow (2025 CDC YRBS)") +
+  theme_bw() +
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.grid = element_blank(),
+    plot.title = element_text(face = "bold", hjust = 0)
+  )
+
+fig1
+
+ggsave(
+  filename = "figure1_sample_flow.png",
+  plot = fig1,
+  width = 8,
+  height = 6,
+  units = "in",
+  dpi = 200,
+  bg = "white"
+)
+
+```
+
+
+## Creating Table 1 - Demographic Data
+
+```{r table-1-demographics}
+
+#| label: export-table1-gt-titled
+#| message: false
+#| warning: false
+
+library(gt)
+library(dplyr)
+
+table1_gt <- table1 %>%
+  select(
+    Characteristic = characteristic,
+    Category = level,
+    `n (%)` = n_pct
+  ) %>%
+  gt() %>%
+  tab_header(
+    title = md("**Table 1. Study Population Characteristics (2025 CDC YRBS)**"),
+    subtitle = paste0("Analytic Sample (N = ", format(nrow(analysis_dat), big.mark = ","), ")")
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = c(Characteristic, Category)
+  ) %>%
+  cols_align(
+    align = "right",
+    columns = `n (%)`
+  ) %>%
+  tab_options(
+    table.font.size = 13,
+    heading.align = "left",
+    table.border.top.color = "black",
+    table.border.bottom.color = "black",
+    column_labels.border.top.color = "black",
+    column_labels.border.bottom.color = "black",
+    table_body.hlines.color = "black",
+    table_body.vlines.color = "black"
+  )
+
+table1_gt
+
+gtsave(table1_gt, filename = "table1_demographics.png") 
+
+```
+
+
+## Creating Table 2 - Model Results
+
+```{r}
+
+#| label: export-model-results-png-titled
+#| message: false
+#| warning: false
+
+library(gt)
+library(dplyr)
+
+format_or_ci <- function(model, term = "insufficient_sleep") {
+  est <- exp(coef(model)[term])
+  ci  <- exp(confint(model)[term, ])
+  sprintf("%.2f (%.2f to %.2f)", est, ci[1], ci[2])
+}
+
+crude_str    <- format_or_ci(crude_weighted)
+adjusted_str <- format_or_ci(adjusted_weighted)
+
+results_df <- tibble(
+  Exposure   = c("No (≥8 hours)", "Yes (<8 hours)"),
+  Unadjusted = c("1.0 (ref.)", crude_str),
+  Adjusted   = c("1.0 (ref.)", adjusted_str)
+)
+
+model_table_gt <- results_df %>%
+  gt() %>%
+  tab_header(
+    title = md("**Table 2. Survey-Weighted Logistic Regression Results for Persistent Sadness/Hopelessness**"),
+    subtitle = paste0("2025 CDC YRBS Analytic Sample (N = ", format(nrow(analysis_dat), big.mark = ","), ")")
+  ) %>%
+  tab_row_group(
+    label = md("**Insufficient Sleep**"),
+    rows = 1:2
+  ) %>%
+  tab_spanner(
+    label = md("**Overall**"),
+    columns = c(Unadjusted, Adjusted)
+  ) %>%
+  cols_label(
+    Exposure   = "",
+    Unadjusted = md("**Unadjusted**<br>OR (95% CI)"),
+    Adjusted   = md("**Adjusted<sup>a</sup>**<br>OR (95% CI)")
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = Exposure
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(Unadjusted, Adjusted)
+  ) %>%
+  tab_source_note(
+    source_note = md("<sup>a</sup>Adjusted for age, sex, grade level, and race/ethnicity.")
+  ) %>%
+  tab_options(
+    table.font.size = 13,
+    heading.align = "left",
+    table.border.top.color = "black",
+    table.border.bottom.color = "black",
+    column_labels.border.top.color = "black",
+    column_labels.border.bottom.color = "black",
+    row_group.border.top.color = "black",
+    row_group.border.bottom.color = "black",
+    table_body.hlines.color = "black",
+    table_body.vlines.color = "black"
+  )
+
+model_table_gt
+
+gtsave(model_table_gt, filename = "model_results_table.png")
+
+```
+
+
+## Creating Table 3 - Assumption Test Results
+
+```{r}
+
+#| label: export-assumptions-png-table3
+#| message: false
+#| warning: false
+
+library(gt)
+library(dplyr)
+
+assumptions_df <- tibble(
+  Assumption_Check = c(
+    "Sample Size & Cell Counts",
+    "Multicollinearity (GVIF)",
+    "Survey Design & Dispersion",
+    "Model Convergence",
+    "Sparse Cell Sensitivity"
+  ),
+  Result = c(
+    "N = 8,530; all exposure × outcome cells non-empty (1,856; 188; 5,328; 1,046)",
+    "GVIF^(1/(2*Df)) = 1.00–1.32 across all predictors (no severe multicollinearity)",
+    "51 PSUs, strata & weights applied; quasibinomial dispersion = 1.001 (no overdispersion)",
+    "Converged in 11 Fisher scoring iterations",
+    "age2 shows a large negative estimate (-14.08), likely due to small subgroup counts"
+  ),
+  Status = c(
+    "Met",
+    "Met",
+    "Met",
+    "Met",
+    "Note"
+  )
+)
+
+assumptions_gt <- assumptions_df %>%
+  gt() %>%
+  tab_header(
+    title = md("**Table 3. Assumption and Diagnostic Testing Results**"),
+    subtitle = paste0("Survey-Weighted Logistic Regression, 2025 CDC YRBS (N = ", format(nrow(analysis_dat), big.mark = ","), ")")
+  ) %>%
+  cols_label(
+    Assumption_Check = md("**Check**"),
+    Result = md("**Finding**"),
+    Status = md("**Status**")
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = c(Assumption_Check, Result)
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = Status
+  ) %>%
+  tab_options(
+    table.font.size = 13,
+    heading.align = "left",
+    table.border.top.color = "black",
+    table.border.bottom.color = "black",
+    column_labels.border.top.color = "black",
+    column_labels.border.bottom.color = "black",
+    table_body.hlines.color = "black",
+    table_body.vlines.color = "black"
+  )
+
+assumptions_gt
+
+gtsave(assumptions_gt, filename = "assumption_results_table.png")
+
+```
+
+
